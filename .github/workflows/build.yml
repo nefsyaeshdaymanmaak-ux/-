@@ -47,8 +47,8 @@ jobs:
                   applicationId = "app.pages"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 6
-                  versionName = "4.2"
+                  versionCode = 9
+                  versionName = "4.5"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -160,6 +160,11 @@ jobs:
 
               override fun onCreate(b: Bundle?) {
                   super.onCreate(b)
+                  try {
+                      val lim = getSharedPreferences("p", MODE_PRIVATE).getInt("cacheMb", 300) * 1024L * 1024L
+                      val used = cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                      if (used > lim) cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+                  } catch (e: Exception) { }
                   iso = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
                   if (!iso) Toast.makeText(this, "عزل الحسابات غير مدعوم: حدّث Android System WebView", Toast.LENGTH_LONG).show()
 
@@ -400,6 +405,7 @@ jobs:
 
               private fun showMenu() {
                   val t = tabs.getOrNull(cur) ?: return
+                  val cm = getSharedPreferences("p", MODE_PRIVATE).getInt("cacheMb", 300)
                   val items = arrayOf(
                       "تغيير الاسم",
                       "نقل لرقم أصغر",
@@ -408,7 +414,9 @@ jobs:
                       "فتح نسخة جديدة من الصفحة",
                       "فتح عدة نسخ...",
                       "عدد الصفحات الشغالة ($maxAlive)...",
-                      "إجراءات على كل صفحات هذا الموقع..."
+                      "إجراءات على كل صفحات هذا الموقع...",
+                      "تفريغ الكاش الآن",
+                      "حد الكاش التلقائي ($cm ميجا)..."
                   )
                   AlertDialog.Builder(this).setItems(items) { _, i ->
                       when (i) {
@@ -430,6 +438,13 @@ jobs:
                               trim(t); save()
                           }
                           7 -> showBulk()
+                          8 -> {
+                              tabs.forEach { x -> try { x.web?.clearCache(true) } catch (e: Exception) { } }
+                              Toast.makeText(this, "تم تفريغ الكاش", Toast.LENGTH_SHORT).show()
+                          }
+                          9 -> ask("حد الكاش بالميجا (50 إلى 2000)", cm.toString(), true) {
+                              getSharedPreferences("p", MODE_PRIVATE).edit().putInt("cacheMb", (it.toIntOrNull() ?: 300).coerceIn(50, 2000)).apply()
+                          }
                           else -> { }
                       }
                   }.show()
@@ -506,9 +521,22 @@ jobs:
               }
           }
           EOF
-      - name: build
-        run: gradle assembleDebug --no-daemon
+      - name: build app 1
+        run: |
+          gradle assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk app1.apk
+      - name: build app 2 (separate install)
+        run: |
+          sed -i 's/applicationId = "app.pages"/applicationId = "app.pages2"/' app/build.gradle.kts
+          sed -i 's/مدير الحسابات/مدير الحسابات 2/' app/src/main/AndroidManifest.xml
+          sed -i 's/#0F2A3D/#5B2A86/' app/src/main/res/drawable/ic_bg.xml
+          gradle assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk app2.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: pages-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: app-1
+          path: app1.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-2
+          path: app2.apk
