@@ -18,7 +18,7 @@ jobs:
           gradle-version: '8.9'
       - name: write project files
         run: |
-          mkdir -p app/src/main/java/app/pages
+          mkdir -p app/src/main/java/app/pages app/src/main/res/drawable app/src/main/res/mipmap-anydpi-v26
           cat > settings.gradle.kts <<'EOF'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
           dependencyResolutionManagement { repositories { google(); mavenCentral() } }
@@ -47,8 +47,8 @@ jobs:
                   applicationId = "app.pages"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 5
-                  versionName = "4.1"
+                  versionCode = 6
+                  versionName = "4.2"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -66,7 +66,9 @@ jobs:
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET"/>
               <application
-                  android:label="صفحات"
+                  android:label="مدير الحسابات"
+                  android:icon="@mipmap/ic_launcher"
+                  android:roundIcon="@mipmap/ic_launcher"
                   android:usesCleartextTraffic="true"
                   android:theme="@android:style/Theme.Material.Light.NoActionBar">
                   <activity
@@ -81,6 +83,31 @@ jobs:
                   </activity>
               </application>
           </manifest>
+          EOF
+          cat > app/src/main/res/drawable/ic_bg.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#0F2A3D" android:pathData="M0,0h108v108h-108z"/>
+          </vector>
+          EOF
+          cat > app/src/main/res/drawable/ic_fg.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#2DD4BF" android:pathData="M30,28h14v8h-14z"/>
+              <path android:fillColor="#66FFFFFF" android:pathData="M47,28h14v8h-14z"/>
+              <path android:fillColor="#66FFFFFF" android:pathData="M64,28h14v8h-14z"/>
+              <path android:fillColor="#FFFFFF" android:pathData="M30,42h48v12h-48z"/>
+              <path android:fillColor="#FFFFFF" android:pathData="M48,54h12v28h-12z"/>
+          </vector>
+          EOF
+          cat > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@drawable/ic_bg"/>
+              <foreground android:drawable="@drawable/ic_fg"/>
+          </adaptive-icon>
           EOF
           cat > app/src/main/java/app/pages/MainActivity.kt <<'EOF'
           package app.pages
