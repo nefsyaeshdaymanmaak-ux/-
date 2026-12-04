@@ -47,8 +47,8 @@ jobs:
                   applicationId = "app.pages"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 9
-                  versionName = "4.5"
+                  versionCode = 10
+                  versionName = "4.6"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -115,6 +115,10 @@ jobs:
           import android.app.Activity
           import android.app.AlertDialog
           import android.content.Intent
+          import java.io.File
+          import java.util.zip.ZipEntry
+          import java.util.zip.ZipInputStream
+          import java.util.zip.ZipOutputStream
           import android.content.res.ColorStateList
           import android.graphics.Bitmap
           import android.graphics.Color
@@ -160,6 +164,7 @@ jobs:
 
               override fun onCreate(b: Bundle?) {
                   super.onCreate(b)
+                  applyStage()
                   try {
                       val lim = getSharedPreferences("p", MODE_PRIVATE).getInt("cacheMb", 300) * 1024L * 1024L
                       val used = cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
@@ -345,7 +350,8 @@ jobs:
                       frame.addView(w, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
                   }
                   tabs.forEach { it.web?.visibility = if (it === t) View.VISIBLE else View.GONE }
-                  trim(t)
+                  val nx = preload(i)
+                  trim(t, nx)
                   addr.setText(t.url)
                   prog.visibility = View.GONE
                   loadPct = 100
@@ -353,9 +359,9 @@ jobs:
                   save()
               }
 
-              private fun trim(keep: Tab) {
+              private fun trim(keep: Tab, keep2: Tab? = null) {
                   while (tabs.count { it.web != null } > maxAlive) {
-                      val old = tabs.filter { it.web != null && it !== keep }.minByOrNull { it.last } ?: return
+                      val old = tabs.filter { it.web != null && it !== keep && it !== keep2 }.minByOrNull { it.last } ?: return
                       unload(old)
                   }
               }
@@ -406,6 +412,7 @@ jobs:
               private fun showMenu() {
                   val t = tabs.getOrNull(cur) ?: return
                   val cm = getSharedPreferences("p", MODE_PRIVATE).getInt("cacheMb", 300)
+                  val pre = getSharedPreferences("p", MODE_PRIVATE).getBoolean("pre", true)
                   val items = arrayOf(
                       "تغيير الاسم",
                       "نقل لرقم أصغر",
@@ -416,7 +423,10 @@ jobs:
                       "عدد الصفحات الشغالة ($maxAlive)...",
                       "إجراءات على كل صفحات هذا الموقع...",
                       "تفريغ الكاش الآن",
-                      "حد الكاش التلقائي ($cm ميجا)..."
+                      "حد الكاش التلقائي ($cm ميجا)...",
+                      "تحميل الصفحة التالية مسبقاً: " + (if (pre) "شغال" else "متوقف"),
+                      "نسخة احتياطية للصفحات والجلسات...",
+                      "استعادة نسخة احتياطية..."
                   )
                   AlertDialog.Builder(this).setItems(items) { _, i ->
                       when (i) {
@@ -445,6 +455,12 @@ jobs:
                           9 -> ask("حد الكاش بالميجا (50 إلى 2000)", cm.toString(), true) {
                               getSharedPreferences("p", MODE_PRIVATE).edit().putInt("cacheMb", (it.toIntOrNull() ?: 300).coerceIn(50, 2000)).apply()
                           }
+                          10 -> {
+                              getSharedPreferences("p", MODE_PRIVATE).edit().putBoolean("pre", !pre).apply()
+                              Toast.makeText(this, if (pre) "تم إيقاف التحميل المسبق" else "تم تشغيل التحميل المسبق", Toast.LENGTH_SHORT).show()
+                          }
+                          11 -> backup()
+                          12 -> restore()
                           else -> { }
                       }
                   }.show()
@@ -483,6 +499,132 @@ jobs:
                   }
                   if (tabs.isEmpty()) { cur = -1; cnt.text = ""; addr.setText(""); save() }
                   else select(minOf(cur, tabs.size - 1).coerceAtLeast(0))
+              }
+
+              private fun preload(i: Int): Tab? {
+                  if (!getSharedPreferences("p", MODE_PRIVATE).getBoolean("pre", true)) return null
+                  val n = tabs.getOrNull(i + 1) ?: return null
+                  if (n.web == null) {
+                      val w = makeWeb(n)
+                      w.visibility = View.GONE
+                      n.web = w
+                      frame.addView(w, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+                  }
+                  n.last = System.currentTimeMillis() - 1
+                  return n
+              }
+
+              private fun roots(): List<File> {
+                  val base = filesDir.parentFile ?: return emptyList()
+                  return listOf("app_webview", "shared_prefs", "databases").map { File(base, it) }.filter { it.exists() }
+              }
+
+              private fun backup() {
+                  AlertDialog.Builder(this)
+                      .setMessage("ملف النسخة الاحتياطية فيه تسجيلات دخول كل حساباتك. احتفظ بيه في مكان خاص ومتبعتوش لحد.")
+                      .setPositiveButton("اختيار مكان الحفظ") { _, _ ->
+                          val it = Intent(Intent.ACTION_CREATE_DOCUMENT)
+                          it.addCategory(Intent.CATEGORY_OPENABLE)
+                          it.type = "application/zip"
+                          it.putExtra(Intent.EXTRA_TITLE, "accounts-backup.zip")
+                          startActivityForResult(it, 101)
+                      }.setNegativeButton("إلغاء", null).show()
+              }
+
+              private fun restore() {
+                  AlertDialog.Builder(this)
+                      .setMessage("الاستعادة هتستبدل كل صفحاتك وجلساتك الحالية بالنسخة الاحتياطية، وبعدها التطبيق هيتقفل وتفتحه تاني. تكمل؟")
+                      .setPositiveButton("اختيار الملف") { _, _ ->
+                          val it = Intent(Intent.ACTION_OPEN_DOCUMENT)
+                          it.addCategory(Intent.CATEGORY_OPENABLE)
+                          it.type = "*/*"
+                          startActivityForResult(it, 102)
+                      }.setNegativeButton("إلغاء", null).show()
+              }
+
+              @Suppress("DEPRECATION")
+              override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+                  super.onActivityResult(requestCode, resultCode, data)
+                  val u = data?.data ?: return
+                  if (resultCode != RESULT_OK) return
+                  if (requestCode == 101) doBackup(u) else if (requestCode == 102) doStage(u)
+              }
+
+              private fun doBackup(u: Uri) {
+                  tabs.forEach { if (it.web != null) flush(it) }
+                  save()
+                  Toast.makeText(this, "جاري عمل النسخة الاحتياطية...", Toast.LENGTH_LONG).show()
+                  Thread {
+                      var ok = false
+                      try {
+                          Thread.sleep(800)
+                          val base = filesDir.parentFile!!
+                          ZipOutputStream(contentResolver.openOutputStream(u)!!.buffered()).use { z ->
+                              roots().forEach { r ->
+                                  r.walkTopDown().filter { f -> f.isFile }.forEach { f ->
+                                      try {
+                                          z.putNextEntry(ZipEntry(f.relativeTo(base).path))
+                                          f.inputStream().use { ins -> ins.copyTo(z) }
+                                          z.closeEntry()
+                                      } catch (e: Exception) { }
+                                  }
+                              }
+                          }
+                          ok = true
+                      } catch (e: Exception) { }
+                      runOnUiThread { Toast.makeText(this, if (ok) "تم حفظ النسخة الاحتياطية" else "فشل النسخ الاحتياطي", Toast.LENGTH_LONG).show() }
+                  }.start()
+              }
+
+              private fun doStage(u: Uri) {
+                  Toast.makeText(this, "جاري قراءة النسخة الاحتياطية...", Toast.LENGTH_LONG).show()
+                  Thread {
+                      var ok = false
+                      try {
+                          val stage = File(filesDir, "stage")
+                          stage.deleteRecursively()
+                          ZipInputStream(contentResolver.openInputStream(u)!!.buffered()).use { z ->
+                              var ent = z.nextEntry
+                              while (ent != null) {
+                                  val out = File(stage, ent.name)
+                                  if (!out.canonicalPath.startsWith(stage.canonicalPath + File.separator)) throw Exception("bad path")
+                                  if (!ent.isDirectory) {
+                                      out.parentFile?.mkdirs()
+                                      out.outputStream().use { o -> z.copyTo(o) }
+                                  }
+                                  ent = z.nextEntry
+                              }
+                          }
+                          ok = File(stage, "shared_prefs").exists() || File(stage, "app_webview").exists()
+                      } catch (e: Exception) { }
+                      runOnUiThread {
+                          if (ok) {
+                              Toast.makeText(this, "تمام. التطبيق هيتقفل، افتحه تاني", Toast.LENGTH_LONG).show()
+                              Thread {
+                                  Thread.sleep(1800)
+                                  android.os.Process.killProcess(android.os.Process.myPid())
+                              }.start()
+                          } else {
+                              Toast.makeText(this, "الملف مش نسخة احتياطية صالحة", Toast.LENGTH_LONG).show()
+                          }
+                      }
+                  }.start()
+              }
+
+              private fun applyStage() {
+                  try {
+                      val stage = File(filesDir, "stage")
+                      if (!stage.exists()) return
+                      val base = filesDir.parentFile ?: return
+                      for (n in listOf("app_webview", "shared_prefs", "databases")) {
+                          val src = File(stage, n)
+                          if (src.exists()) {
+                              File(base, n).deleteRecursively()
+                              src.copyRecursively(File(base, n), true)
+                          }
+                      }
+                      stage.deleteRecursively()
+                  } catch (e: Exception) { }
               }
 
               private fun confirmClose() {
